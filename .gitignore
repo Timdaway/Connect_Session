@@ -1,0 +1,7 @@
+*.pyc
+__pycache__/
+*.pptx
+*.jpg
+build/
+dist/
+*.egg-info/
