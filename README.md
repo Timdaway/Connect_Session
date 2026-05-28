@@ -13,7 +13,7 @@ Available as both a **GUI desktop application** (Intel dark-blue themed, built w
 - **KPI aggregation** — connection success rate, average/min/max connect time, top 10 busiest hours, error breakdown by type
 - **Excel report** (5 sheets + 4 charts): Summary, Session Detail, SSID Summary, Connection Failures, Charts
 - **HTML report** (6 tabs + 4 interactive Chart.js charts): self-contained single file, no external assets required
-- **WRT diagnostic dump** — optional CDE diagnostics collection and automated upload to a corporate share
+- **WRT diagnostic dump** — CDE diagnostics collection always runs (Actions 2–6: dump, staging folder, file copies); after that a dialog asks **"Wanna Upload Analysis Report ?"** — answering **Yes** uploads to the corporate share and opens the HTML report, answering **No** skips the upload and opens the HTML report immediately
 - **Credential management** via Windows Credential Manager (no hardcoded credentials)
 
 ---
@@ -33,7 +33,10 @@ Summary KPI dict
         ↓  Steps 5 & 6 — excel_writer.py + html_writer.py
 Excel workbook (5 sheets + charts) + HTML report (6 tabs + charts)
         ↓  Step 7 — WRT_Dump.py
-CDE diagnostics + analysis files → network share upload
+CDE diagnostics + analysis files → staging folder (always)
+        ↓  [Wanna Upload Analysis Report ?]  Yes / No
+Yes → upload to network share + open HTML report
+No  → open HTML report immediately (no upload)
 ```
 
 ---
@@ -99,6 +102,12 @@ python app_ui.py
 ```
 
 Click **Run Analysis** to execute all 7 steps. Progress is shown in the left panel; logs appear in the right panel with color-coded status indicators.
+
+After Steps 1–6 complete, Step 7 always runs the WRT/CDE dump and copies files to a local staging folder. Once that finishes, a dialog appears:
+
+> **Wanna Upload Analysis Report ?**
+> - **Yes** — connects to the corporate share, uploads the staging folder, and auto-opens the HTML report in your browser.
+> - **No** — skips the share upload and auto-opens the HTML report immediately.
 
 ### CLI Mode
 
