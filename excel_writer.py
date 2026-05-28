@@ -76,6 +76,35 @@ def write_excel(
     summary         : dict        – KPI summary from summarizer.
     output_path     : str         – Full file path for the saved workbook.
     """
+    # ── Precompute "Roaming" sessions (used by Sheet 1 KPIs and Sheet 2 detail) ──
+    # A session is flagged as roaming when it targets the same SSID as the
+    # immediately preceding session AND its Event 8000 fires within 20 minutes
+    # of the preceding session's Event 8000.
+    _roaming_indices: set[int] = set()
+    for _ri in range(1, len(sessions)):
+        _prev, _cur = sessions[_ri - 1], sessions[_ri]
+        if (
+            _cur.get("ssid") and _prev.get("ssid")
+            and _cur["ssid"] == _prev["ssid"]
+            and _prev.get("event_8000_ts")
+            and _cur.get("event_8000_ts")
+            and 0 <= (_cur["event_8000_ts"] - _prev["event_8000_ts"]).total_seconds() <= 1200
+        ):
+            _roaming_indices.add(_ri)
+
+    # Avg Roaming Connection Interval: averages conn_success_interval only for
+    # sessions flagged as Roaming Success (same SSID, ≤ 20 min gap).
+    # Avg Connection Success Interval (8000→8001) uses ALL sessions.
+    _roaming_conn_secs = [
+        sessions[_ri]["conn_success_interval"].total_seconds()
+        for _ri in _roaming_indices
+        if sessions[_ri]["conn_success_interval"] is not None
+    ]
+    _avg_roaming_conn = (
+        timedelta(seconds=sum(_roaming_conn_secs) / len(_roaming_conn_secs))
+        if _roaming_conn_secs else None
+    )
+
     wb = openpyxl.Workbook()
 
     # ════════════════════════════════════════════════════════════════════════
@@ -136,13 +165,29 @@ def write_excel(
         ("Total Successful Connections  (Event 8001)",     str(summary["total_connects"])),
         ("Total Disconnections  (Event 8003)",             str(summary["total_disconnects"])),
         ("Total Error / Failure Events",                   str(summary["total_errors"])),
+        ("New Connection Events  (SSID switch on 8000)",   str(summary["total_new_connections"])),
         ("Unique SSIDs",                                   str(summary["unique_ssids"])),
         ("Avg Connection Success Interval  (8000\u21928001)", fmt_td(summary["avg_conn_interval"])),
-        ("Min Connection Success Interval",                fmt_td(summary["min_conn_interval"])),
-        ("Max Connection Success Interval",                fmt_td(summary["max_conn_interval"])),
+        ("Avg Roaming Connection Interval",                 fmt_td(_avg_roaming_conn)),
     ]
     for _i, (_m, _v) in enumerate(_kv_pairs):
         _kv_row(_r, _m, _v, alt=(_i % 2 == 1))
+        # ── Spotlight: Avg Connection Success Interval (index 8) ─────────────
+        if _i == 8:
+            _spotlight_border = Border(
+                left=Side(style="medium", color="C55A11"),
+                right=Side(style="medium", color="C55A11"),
+                top=Side(style="medium", color="C55A11"),
+                bottom=Side(style="medium", color="C55A11"),
+            )
+            _c1 = ws_ov.cell(row=_r, column=1)
+            _c2 = ws_ov.cell(row=_r, column=2)
+            for _cx in (_c1, _c2):
+                _cx.fill   = PatternFill("solid", fgColor="FFF2CC")
+                _cx.border = _spotlight_border
+            _c1.font = Font(bold=True, color="7F4C00", size=11)
+            _c2.font = Font(bold=True, color="7F4C00", size=13)
+            ws_ov.row_dimensions[_r].height = 28
         _r += 1
 
     _r += 1   # Blank spacer row between sections
@@ -225,10 +270,13 @@ def write_excel(
     #   Event Timestamp | System Time | Interval (Event→SysTime) |
     #   Conn Success Interval | Stay Duration | Status
     # Status column values per event:
-    #   Event 8000  → "Start"       (connection attempt began)
-    #   Event 8001  → "Success"     (connection established)
-    #   Event 8003  → "Disconnect"  (session ended)
-    #   Failure evt → "Failure"     (connection failed)
+    #   Event 8000  → "New Connection"  (attempt targeting a different SSID than previous 8000)
+    #               → "Roaming Start"   (same SSID as previous 8000, within 20 min of it)
+    #               → "Start"           (same SSID as previous 8000, > 20 min since it)
+    #   Event 8001  → "Roaming Success" (connected after a Roaming Start)
+    #               → "Success"         (connection established after a non-roaming Start)
+    #   Event 8003  → "Disconnect"      (session ended)
+    #   Failure evt → "Failure"         (connection failed)
     # ════════════════════════════════════════════════════════════════════════
     ws_detail = wb.create_sheet("Session Detail")
 
@@ -239,8 +287,6 @@ def write_excel(
         "Event ID",
         "Event Description",
         "Event Timestamp\n(DUT Local Time)",
-        "System Time\n(Report Generated)",
-        "Interval\n(Event \u2192 Sys Time)",
         "Connection Success\nInterval (8000\u21928001)",
         "Stay Duration\n(8001\u21928003)",
         "Status",
@@ -251,7 +297,7 @@ def write_excel(
         header_style(c)
         c.border = BORDER
 
-    for i, w in enumerate([20, 28, 22, 11, 34, 26, 26, 22, 28, 22, 16], 1):
+    for i, w in enumerate([20, 28, 22, 11, 34, 26, 28, 22, 16], 1):
         ws_detail.column_dimensions[get_column_letter(i)].width = w
 
     # Fallback label map – only used for failure event description lookup
@@ -273,7 +319,8 @@ def write_excel(
         key = (rec["ssid"], rec["event_8000_ts"])
         failure_lookup[key].append((rec["failure_event_id"], rec["failure_ts"]))
 
-    system_time = datetime.now()
+    # _roaming_indices was precomputed at the top of this function (before Sheet 1)
+    # and is reused here for per-event status labelling in Sheet 2.
     r = 2   # current write row
 
     for sess_idx, sess in enumerate(sessions):
@@ -331,8 +378,6 @@ def write_excel(
             event_rows = [(None, "", "", None, band_fill)]
 
         for eid, edesc, raw_ts, ets, row_fill in event_rows:
-            interval_to_sys = fmt_td(system_time - ets) if ets else ""
-
             # Connection Success Interval shown only on the 8001 row.
             conn_interval = (
                 fmt_td(sess["conn_success_interval"]) if eid == 8001 else ""
@@ -343,8 +388,20 @@ def write_excel(
             )
 
             # Per-event status label.
-            _EVENT_STATUS = {8000: "Start", 8001: "Success", 8003: "Disconnect"}
-            event_status = _EVENT_STATUS.get(eid, "Failure") if eid else ""
+            # Roaming: same SSID as previous 8000 AND within 20 min of it.
+            if eid == 8000:
+                if sess_idx in _roaming_indices:
+                    event_status = "Roaming Start"
+                else:
+                    event_status = "New Connection" if sess.get("is_new_connection") else "Start"
+            elif eid == 8001:
+                event_status = "Roaming Success" if sess_idx in _roaming_indices else "Success"
+            elif eid == 8003:
+                event_status = "Disconnect"
+            elif eid:
+                event_status = "Failure"
+            else:
+                event_status = ""
 
             row_vals = [
                 sess["computer"],
@@ -353,8 +410,6 @@ def write_excel(
                 eid if eid else "",
                 edesc,
                 raw_ts,            # local-time string from the log
-                system_time if ets else "",
-                interval_to_sys,
                 conn_interval,
                 stay_dur,
                 event_status,      # Start / Success / Disconnect / Failure

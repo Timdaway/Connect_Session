@@ -12,7 +12,7 @@ WLAN-AutoConfig event overview
 8003  – Disconnected from network               (normal or unexpected disconnect)
 
 Failure / error events (can appear after 8000 instead of 8001):
-8002  – Connection aborted / cancelled before completion
+8002  – Connection Fail / cancelled before completion
 8004  – Association with the access point failed
 8015  – Connection attempt timed out (no peer response / auth timeout)
 8020  – Network rejected the connection or is out of range
@@ -35,7 +35,7 @@ FAILURE_EVENT_IDS: set[int] = {8002, 8004, 8015, 8020, 8021, 8027, 11006}
 #   • "Connection Failures" tab in the HTML report
 # ---------------------------------------------------------------------------
 FAILURE_EVENT_DESCRIPTIONS: dict[int, str] = {
-    8002:  "Connection aborted – the wireless connection attempt was stopped or cancelled before completing",
+    8002:  "Connection Fail – WLAN AutoConfig service failed to connect to a wireless network",
     8004:  "Association failed – could not associate with the wireless access point (AP rejected or timeout)",
     8015:  "Connection attempt failed – no response from peer or authentication timed out",
     8020:  "Wireless network connection was rejected or the network is out of range",

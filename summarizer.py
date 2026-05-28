@@ -12,11 +12,13 @@ values in their respective output formats.
 
 Summary dict keys
 ~~~~~~~~~~~~~~~~~
-  total_attempts    : int              – Event 8000 count
-  total_connects    : int              – Event 8001 count
-  total_disconnects : int              – Event 8003 count
-  total_errors      : int              – Total failure events
-  unique_ssids      : int              – Distinct SSID count
+  total_attempts       : int              – Event 8000 count
+  total_connects       : int              – Event 8001 count
+  total_disconnects    : int              – Event 8003 count
+  total_errors         : int              – Total failure events
+  total_new_connections: int              – Event 8000 count where SSID differed from
+                                           the immediately preceding Event 8000 (SSID switch)
+  unique_ssids         : int              – Distinct SSID count
   network_adapters  : list[str]        – Sorted unique adapter names seen in sessions
   local_mac_address : str              – Local hardware (MAC) address of this machine
   avg_conn_interval : timedelta | None – Average 8000→8001 duration
@@ -68,12 +70,13 @@ def build_summary(sessions: list[dict], failure_records: list[dict]) -> dict:
     """
 
     # ── Headline counts ──────────────────────────────────────────────────────
-    total_attempts    = sum(1 for s in sessions if s["event_8000_ts"])
-    total_connects    = sum(1 for s in sessions if s["event_8001_ts"])
-    total_disconnects = sum(1 for s in sessions if s["event_8003_ts"])
-    total_errors      = len(failure_records)
+    total_attempts       = sum(1 for s in sessions if s["event_8000_ts"])
+    total_connects       = sum(1 for s in sessions if s["event_8001_ts"])
+    total_disconnects    = sum(1 for s in sessions if s["event_8003_ts"])
+    total_errors         = len(failure_records)
+    total_new_connections = sum(1 for s in sessions if s.get("is_new_connection"))
     # Use a set comprehension so each SSID is counted only once.
-    unique_ssids      = len({s["ssid"] for s in sessions})
+    unique_ssids         = len({s["ssid"] for s in sessions})
 
     # Unique adapter names (excluding placeholder "Unknown").
     network_adapters = sorted({
@@ -145,15 +148,17 @@ def build_summary(sessions: list[dict], failure_records: list[dict]) -> dict:
 
     print(
         f"[+] Summary: {total_connects} connects, {total_disconnects} disconnects, "
-        f"{total_errors} errors, {unique_ssids} SSIDs."
+        f"{total_errors} errors, {unique_ssids} SSIDs, "
+        f"{total_new_connections} new-connection SSID switches."
     )
 
     return {
-        "total_attempts":    total_attempts,
-        "total_connects":    total_connects,
-        "total_disconnects": total_disconnects,
-        "total_errors":      total_errors,
-        "unique_ssids":      unique_ssids,
+        "total_attempts":        total_attempts,
+        "total_connects":        total_connects,
+        "total_disconnects":     total_disconnects,
+        "total_errors":          total_errors,
+        "total_new_connections": total_new_connections,
+        "unique_ssids":          unique_ssids,
         "network_adapters":  network_adapters,
         "local_mac_address": local_mac_address,
         "avg_conn_interval": avg_interval,

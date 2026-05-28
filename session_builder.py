@@ -60,6 +60,9 @@ def build_sessions(events: list[dict]) -> tuple[list[dict], list[dict]]:
             event_8003_ts      (datetime | None),
             conn_success_interval (timedelta | None),
             stay_duration         (timedelta | None),
+            is_new_connection     (bool) – True when this Event 8000 targeted a
+                                           different SSID than the previous 8000,
+                                           indicating a deliberate network switch.
             status                (str: "connected" | "disconnected" | "disconnect_only")
 
     failure_records : list[dict]
@@ -85,12 +88,23 @@ def build_sessions(events: list[dict]) -> tuple[list[dict], list[dict]]:
     #   8001 entries wait here until matched with 8003 (disconnect).
     pending_8001: dict[str, dict] = {}
 
+    # Track the SSID from the most-recent Event 8000 so we can detect
+    # when the next 8000 targets a *different* SSID ("New Connection").
+    prev_8000_ssid: str | None = None
+
     for ev in events:
         ssid = ev["ssid"]
         eid  = ev["event_id"]
 
         # ── Event 8000: new connection attempt ──────────────────────────────
         if eid == 8000:
+            # Mark whether this attempt is targeting a different SSID than
+            # the immediately preceding Event 8000 (i.e. a "New Connection").
+            ev["is_new_connection"] = (
+                prev_8000_ssid is not None and ssid != prev_8000_ssid
+            )
+            prev_8000_ssid = ssid
+
             # Overwrite any previously open attempt for this SSID.
             # This handles the case where an attempt was abandoned without
             # triggering a failure event (e.g. driver-level silent retry).
@@ -169,6 +183,8 @@ def build_sessions(events: list[dict]) -> tuple[list[dict], list[dict]]:
                 "event_8000_id":         conn_attempt["event_id"] if conn_attempt else None,
                 "event_8000_desc":       conn_attempt.get("description", "") if conn_attempt else "",
                 "event_8000_raw_ts":     conn_attempt.get("raw_date_str", "") if conn_attempt else "",
+                # Whether this 8000 targeted a different SSID than the previous 8000
+                "is_new_connection":     conn_attempt.get("is_new_connection", False) if conn_attempt else False,
                 # Event 8001 fields
                 "event_8001_ts":         ev["timestamp"],
                 "event_8001_id":         ev["event_id"],
@@ -214,6 +230,7 @@ def build_sessions(events: list[dict]) -> tuple[list[dict], list[dict]]:
                     "event_8000_id":         None,
                     "event_8000_desc":       "",
                     "event_8000_raw_ts":     "",
+                    "is_new_connection":     False,
                     "event_8001_ts":         None,
                     "event_8001_id":         None,
                     "event_8001_desc":       "",

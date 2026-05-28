@@ -22,10 +22,12 @@ UI Layout
   │  ○ Step 6 …           │                                         │
   │  ○ Step 7 …           │                                         │
   ├───────────────────────┴──────────────────────────────────────────┤
+  │  [Wanna Upload Analysis Report ?]  [Yes]  [No]              │  ← upload query (inside Step 7, after Actions 2–6)
+  ├───────────────────────────────────────────────────────────────────┤
   │  ✔ Upload complete - your folder:  \\share\\...\\FolderName  [Copy] │  <- result bar
   └──────────────────────────────────────────────────────────────────┘
 
-Log colour coding
+Log colour codin
 ~~~~~~~~~~~~~~~~~
   [PASS]          → green    #69F0AE
   [FAIL] [ERROR]  → red      #FF5252
@@ -34,6 +36,16 @@ Log colour coding
   [+]             → lt-green #AAFFAA   (success detail)
   ── headers ──   → gold     #FFD54F
   other           → white    #FFFFFF
+
+Upload query (inside Step 7, after Actions 2–6)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Step 7 always runs Actions 2–6 (CDE dump, staging folder, file copies).
+  After Action 6 a modal dialog is shown:
+
+      "Wanna Upload Analysis Report ?"
+         [Yes]   – run Action 7 (connect) + Action 8 (upload to share),
+                   then auto-open the HTML report (✔)
+         [No]    – skip Actions 7–8, auto-open the HTML report (✔) immediately
 
 Credential re-entry (WRT_Dump share login)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -525,9 +537,9 @@ class App(tk.Tk):
             write_html(sessions, failure_records, summary, OUTPUT_HTML)
             self._set_step(5, "pass")
 
-            # ── Step 7 – WRT dump & upload ───────────────────────────────────
+            # ── Step 7 – WRT dump & optional upload ──────────────────────────
             self._set_step(6, "run")
-            print("[*] Step 7 – Starting WRT dump and upload …")
+            print("[*] Step 7 – Starting WRT dump …")
 
             print("[*] Action 2 & 3 – Running CDE dump_collect and generate_report …")
             _run_cde_commands()
@@ -547,6 +559,22 @@ class App(tk.Tk):
             _copy_file(OUTPUT_EXCEL, "excel",               local_folder)
             _copy_file(OUTPUT_HTML,  "html",                local_folder)
 
+            # ── Ask user: upload to share? ────────────────────────────────────
+            _upload_q: queue.Queue = queue.Queue()
+            self.after(0, lambda: self._ask_upload(_upload_q))
+            do_upload = _upload_q.get()   # blocks worker thread until user responds
+
+            if not do_upload:
+                # User chose "No" – skip share upload, open HTML report
+                self._set_step(6, "pass")
+                print("[*] Share upload skipped by user.")
+                print("[+] ✔ Opening HTML report …")
+                os.startfile(OUTPUT_HTML)
+                self._divider()
+                print("  Steps 1–7 (WRT dump) complete.  Share upload skipped.")
+                self._divider()
+                return
+
             print("[*] Action 7 – Connecting to Timdaway_Upload share …")
             if not _connect_share():
                 self._set_step(6, "fail")
@@ -563,6 +591,8 @@ class App(tk.Tk):
             self.after(0, lambda: self._show_result(upload_dest))
 
             print(f"[+] Share folder: {upload_dest}")
+            print("[+] ✔ Opening HTML report …")
+            os.startfile(OUTPUT_HTML)
             self._divider()
             print("  All steps complete.")
             self._divider()
@@ -714,6 +744,70 @@ class App(tk.Tk):
             font=("Segoe UI", 9, "bold"),
             padx=22, pady=4,
         ).pack(pady=10)
+
+    def _ask_upload(self, q: queue.Queue) -> None:
+        """
+        Show a styled Yes/No dialog asking whether to upload to the share folder.
+        Puts True (Yes) or False (No) into *q* and closes.
+        Called from the main thread; worker thread blocks on q.get().
+        """
+        dlg = tk.Toplevel(self)
+        dlg.title("Wanna Upload Analysis Report ?")
+        dlg.configure(bg=_BG_PANEL)
+        dlg.geometry("440x175")
+        dlg.resizable(False, False)
+        dlg.grab_set()
+        dlg.lift()
+
+        tk.Label(
+            dlg,
+            text="Wanna Upload Analysis Report ?",
+            bg=_BG_PANEL, fg=_FG_WHITE,
+            font=("Segoe UI", 11, "bold"), anchor="center",
+        ).pack(padx=16, pady=(24, 8), fill="x")
+
+        tk.Label(
+            dlg,
+            text='WRT Dump (Actions 2–6) is already complete.\n'
+                 'Click "Yes" to upload to the share, or "No" to open the HTML report now.',
+            justify="center",
+            bg=_BG_PANEL, fg=_FG_GREY,
+            font=_FONT_STEP, anchor="center",
+        ).pack(padx=16, pady=(0, 16), fill="x")
+
+        btn_row = tk.Frame(dlg, bg=_BG_PANEL)
+        btn_row.pack()
+
+        def _yes() -> None:
+            q.put(True)
+            dlg.destroy()
+
+        def _no() -> None:
+            q.put(False)
+            dlg.destroy()
+
+        tk.Button(
+            btn_row, text="  Yes  ",
+            command=_yes,
+            bg=_FG_GREEN, fg=_BG_WIN,
+            activebackground="#50D090", activeforeground=_BG_WIN,
+            relief="flat", cursor="hand2",
+            font=("Segoe UI", 10, "bold"),
+            padx=20, pady=6,
+        ).pack(side="left", padx=(0, 14))
+
+        tk.Button(
+            btn_row, text="  No  ",
+            command=_no,
+            bg=_FG_RED, fg=_FG_WHITE,
+            activebackground="#DD3333", activeforeground=_FG_WHITE,
+            relief="flat", cursor="hand2",
+            font=("Segoe UI", 10, "bold"),
+            padx=20, pady=6,
+        ).pack(side="left")
+
+        # Pressing Escape is treated as "No"
+        dlg.bind("<Escape>", lambda _e: _no())
 
     def _ask_entry(self, prompt: str, q: queue.Queue, masked: bool) -> None:
         """Show a single-line entry dialog for username or password."""

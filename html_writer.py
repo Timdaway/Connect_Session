@@ -9,7 +9,8 @@ assets except Chart.js (loaded from jsDelivr CDN when the browser is online).
 Report structure (6 navigation tabs)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   Overview          – KPI stat cards + SSID summary table
-  KPI Summary       – Global KPIs table, error breakdown table, top-10 hours table
+  KPI Summary       – Global KPIs table (incl. Network Adapter and Local MAC Address),
+                        error breakdown table, top-10 hours table
   Session Detail    – Event-per-row table matching Excel Session Detail format:
                         one row per event (8000 / failure / 8001 / 8003),
                         alternating session bands (grey=even, white=odd),
@@ -132,24 +133,51 @@ def write_html(
     # Even-indexed sessions get a light-grey band; odd sessions get white.
     # Failure event rows are always red regardless of session band.
     # Status column per event:
-    #   Event 8000  → "Start"      (connection attempt began)
-    #   Event 8001  → "Success"    (connection established)
-    #   Event 8003  → "Disconnect" (session ended)
-    #   Failure evt → "Failure"    (connection failed)
-    _sd_sys_time     = datetime.now()
-    _sd_sys_time_str = _sd_sys_time.strftime("%Y-%m-%d %H:%M:%S")
-
+    #   Event 8000  → "New Connection"  (attempt targeting a different SSID than previous 8000)
+    #               → "Roaming Start"   (same SSID as previous 8000, within 20 min of it)
+    #               → "Start"           (same SSID as previous 8000, > 20 min since it)
+    #   Event 8001  → "Roaming Success" (connected after a Roaming Start)
+    #               → "Success"         (connection established after a non-roaming Start)
+    #   Event 8003  → "Disconnect"      (session ended)
+    #   Failure evt → "Failure"         (connection failed)
     # Build a lookup: (ssid, event_8000_ts) → list of failure record dicts.
     _sd_fail_lkp: dict = defaultdict(list)
     for _fr in failure_records:
         _sd_fail_lkp[(_fr["ssid"], _fr["event_8000_ts"])].append(_fr)
 
+    # ── Precompute "Roaming" sessions ────────────────────────────────────────
+    # A session is flagged as roaming when it targets the same SSID as the
+    # immediately preceding session AND its Event 8000 fires within 20 minutes
+    # of the preceding session's Event 8000.
+    _sd_roaming_indices: set[int] = set()
+    for _ri in range(1, len(sessions)):
+        _prev, _cur = sessions[_ri - 1], sessions[_ri]
+        if (
+            _cur.get("ssid") and _prev.get("ssid")
+            and _cur["ssid"] == _prev["ssid"]
+            and _prev.get("event_8000_ts")
+            and _cur.get("event_8000_ts")
+            and 0 <= (_cur["event_8000_ts"] - _prev["event_8000_ts"]).total_seconds() <= 1200
+        ):
+            _sd_roaming_indices.add(_ri)
+
+    # Avg Roaming Connection Interval: averages conn_success_interval only for
+    # sessions flagged as Roaming Success (same SSID, ≤ 20 min gap).
+    # Avg Connection Success Interval (8000→8001) uses ALL sessions' intervals.
+    _roaming_conn_secs = [
+        sessions[_ri]["conn_success_interval"].total_seconds()
+        for _ri in _sd_roaming_indices
+        if sessions[_ri]["conn_success_interval"] is not None
+    ]
+    _avg_roaming_conn = (
+        timedelta(seconds=sum(_roaming_conn_secs) / len(_roaming_conn_secs))
+        if _roaming_conn_secs else None
+    )
+
     _detail_hdrs = [
         "Computer Name", "Network Adapter", "SSID",
         "Event ID", "Event Description",
         "Event Timestamp (DUT Local Time)",
-        "System Time (Report Generated)",
-        "Interval (Event \u2192 Sys Time)",
         "Connection Success Interval (8000\u21928001)",
         "Stay Duration (8001\u21928003)",
         "Status",
@@ -167,13 +195,11 @@ def write_html(
         # Default-arg trick captures current iteration values at definition time.
         def _make_tr(css, eid, edesc, raw_ts, ets, conn_iv="", stay_iv="", status="",
                      _c=_comp, _a=_adp, _s=_ssid_e):
-            _iv  = fmt_td(_sd_sys_time - ets) if ets else ""
-            _sys = _sd_sys_time_str if ets else ""
             tds  = "".join(f"<td>{v}</td>" for v in (
                 _c, _a, _s,
                 _esc(str(eid)) if eid else "",
                 _esc(str(edesc)), _esc(str(raw_ts)),
-                _sys, _iv, conn_iv, stay_iv, _esc(status),
+                conn_iv, stay_iv, _esc(status),
             ))
             return f'<tr class="{css}">{tds}</tr>'
 
@@ -184,7 +210,11 @@ def write_html(
                 _band,
                 sess["event_8000_id"], sess.get("event_8000_desc", ""),
                 sess.get("event_8000_raw_ts", ""), sess["event_8000_ts"],
-                status="Start",
+                status=(
+                    "Roaming Start" if _si in _sd_roaming_indices
+                    else "New Connection" if sess.get("is_new_connection")
+                    else "Start"
+                ),
             ))
             _had = True
 
@@ -206,7 +236,7 @@ def write_html(
                 sess["event_8001_id"], sess.get("event_8001_desc", ""),
                 sess.get("event_8001_raw_ts", ""), sess["event_8001_ts"],
                 conn_iv=fmt_td(sess["conn_success_interval"]),
-                status="Success",
+                status="Roaming Success" if _si in _sd_roaming_indices else "Success",
             ))
             _had = True
 
@@ -271,14 +301,16 @@ def write_html(
 
     # Global KPIs (two-column metric / value pairs)
     kpi_rows = [
+        ["Network Adapter",                                ", ".join(summary["network_adapters"]) or "N/A"],
+        ["Local MAC Address",                              summary["local_mac_address"]],
         ["Total Connection Attempts (Event 8000)",        str(summary["total_attempts"])],
         ["Total Successful Connections (Event 8001)",     str(summary["total_connects"])],
         ["Total Disconnections (Event 8003)",             str(summary["total_disconnects"])],
         ["Total Error / Failure Events",                  str(summary["total_errors"])],
+        ["New Connection Events (SSID switch on 8000)",   str(summary["total_new_connections"])],
         ["Unique SSIDs",                                  str(summary["unique_ssids"])],
         ["Avg Connection Success Interval (8000\u21928001)", fmt_td(summary["avg_conn_interval"])],
-        ["Min Connection Success Interval",               fmt_td(summary["min_conn_interval"])],
-        ["Max Connection Success Interval",               fmt_td(summary["max_conn_interval"])],
+        ["Avg Roaming Connection Interval",                  fmt_td(_avg_roaming_conn)],
     ]
     kpi_tbl = _tbl(["Metric", "Value"], kpi_rows)
 
@@ -422,18 +454,16 @@ def write_html(
      OVERVIEW TAB
      Shows top-level KPI cards plus the SSID summary table so the analyst
      gets an instant health check without scrolling through all records.
+     Stat cards: Avg Connection Interval, Avg Roaming Connection Interval,
+                 Unique SSIDs.
      ═══════════════════════════════════════════════════════════════════════ -->
 <div id="overview" class="section active">
   <h2>Overview</h2>
   <div class="stat-row">
-    <div class="stat green"><div class="num">{len(sessions)}</div>
-      <div class="lbl">Session Records</div></div>
-    <div class="stat"><div class="num">{total_conns}</div>
-      <div class="lbl">Successful Connections</div></div>
-    <div class="stat"><div class="num">{total_discs}</div>
-      <div class="lbl">Disconnections</div></div>
-    <div class="stat red"><div class="num">{len(failure_records)}</div>
-      <div class="lbl">Failures</div></div>
+    <div class="stat"><div class="num">{fmt_td(summary["avg_conn_interval"])}</div>
+      <div class="lbl">Avg Connection Interval</div></div>
+    <div class="stat"><div class="num">{fmt_td(_avg_roaming_conn)}</div>
+      <div class="lbl">Avg Roaming Connection Interval</div></div>
     <div class="stat"><div class="num">{len(ssid_labels)}</div>
       <div class="lbl">Unique SSIDs</div></div>
   </div>
@@ -468,10 +498,13 @@ def write_html(
      SESSION DETAIL TAB
      One row per event within each session, matching Excel Session Detail.
      Status column per row:
-       Start      – Event 8000 (connection attempt began)
-       Success    – Event 8001 (connection established)
-       Disconnect – Event 8003 (session ended)
-       Failure    – failure event (8002/8004/8015/8020/8021/8027/11006)
+       New Connection  – Event 8000 targeting a different SSID than the previous 8000
+       Roaming Start   – Event 8000, same SSID as previous 8000, within 20 min of it
+       Start           – Event 8000, same SSID as previous 8000, > 20 min since it
+       Roaming Success – Event 8001 connected after a Roaming Start
+       Success         – Event 8001 (connection established after a non-roaming Start)
+       Disconnect      – Event 8003 (session ended)
+       Failure         – failure event (8002/8004/8015/8020/8021/8027/11006)
      ═══════════════════════════════════════════════════════════════════════ -->
 <div id="sessions" class="section">
   <h2>Session Detail</h2>
