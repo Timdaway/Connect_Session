@@ -41,6 +41,22 @@ Action 8 : Copy Action 4 new created folder include Action 5~6 files to \\ger.co
            Add assertion : upload new Log folder to Timdaway_Upload successfully
            Add assertion : upload new Log folder to Timdaway_Upload fail
 
+CJK path compatibility
+~~~~~~~~~~~~~~~~~~~~~~~
+  All Python file-system operations (os.makedirs, shutil.copy2,
+  shutil.copytree, glob.glob, os.scandir) call the Windows Unicode
+  API internally and work correctly with paths or file names that
+  contain Chinese, Japanese or Korean characters.
+
+  The DUT hostname (used to name the staging folder) may contain CJK
+  characters – this is safe because both os.makedirs and shutil.copytree
+  accept full Unicode paths.
+
+  Every subprocess.run() call that captures text output uses
+  errors='replace' so that CJK-encoded tool output from Windows
+  built-ins (cmdkey, net use) never raises a UnicodeDecodeError.
+  Undecodable bytes are substituted with '?' in the logged text.
+
 """
 
 import ctypes
@@ -154,6 +170,15 @@ def _run_cde_commands() -> bool:
     Returns True on full success, False on timeout, non-zero exit, or missing log folder.
     A timeout of 120 s is applied to dump_collect and 60 s to generate_report.
     """
+    # ── Guard: WRT tool must be installed ────────────────────────────────
+    if not os.path.isdir(CDE_WORK_DIR):
+        print(
+            f"[WARN] WRT tool not found – {CDE_WORK_DIR} does not exist.\n"
+            f"       Actions 2 & 3 (CDE dump/report) skipped.\n"
+            f"       Pipeline will continue with available analysis files."
+        )
+        return False
+
     try:
         # ── Snapshot WRT log folder before dump ───────────────────────────
         folders_before = _snapshot_wrt_log_folders()
@@ -299,7 +324,7 @@ def _has_saved_credential() -> bool:
     """Return True if a credential for CRED_TARGET exists in Windows Credential Manager."""
     result = subprocess.run(
         ["cmdkey", f"/list:{CRED_TARGET}"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors='replace',
     )
     return CRED_TARGET.lower() in result.stdout.lower()
 
@@ -312,7 +337,7 @@ def _get_saved_username() -> str | None:
     """
     result = subprocess.run(
         ["cmdkey", f"/list:{CRED_TARGET}"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors='replace',
     )
     for line in result.stdout.splitlines():
         stripped = line.strip()
@@ -385,7 +410,7 @@ def _connect_share() -> bool:
             # back to the current domain / SSO session.
             cmd = ["net", "use", SHARE_PATH, "/persistent:no"]
 
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
 
         if result.returncode == 0:
             if user and password:

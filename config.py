@@ -46,6 +46,17 @@ def ensure_output_dir() -> None:
     Create OUTPUT_DIR (and any missing parent directories) if it does not
     already exist.  Safe to call multiple times – os.makedirs with
     exist_ok=True is idempotent.
+
+    CJK path compatibility
+    ~~~~~~~~~~~~~~~~~~~~~~
+    os.path.expanduser("~") returns the full Unicode home-directory path even
+    when the Windows username contains Chinese, Japanese or Korean characters
+    (e.g. C:\\Users\\王小明\\Documents\\Connection_Analysis).  os.makedirs
+    calls the Windows CreateDirectoryW (Unicode) API internally, so CJK
+    directory names are created and accessed without any special handling.
+    All output paths (OUTPUT_EXCEL, OUTPUT_HTML) are passed downstream to
+    openpyxl and to open(..., encoding="utf-8"), both of which are
+    Unicode-safe on Windows.
     """
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     print(f"[*] Output folder: {OUTPUT_DIR}")

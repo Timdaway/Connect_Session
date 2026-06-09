@@ -47,7 +47,20 @@ Writing to C:\Temp requires Administrator privileges.  If the current process
 is NOT already elevated, export_event_log() uses ShellExecuteW with the
 "runas" verb to relaunch the whole script with a UAC prompt.  The non-elevated
 parent exits immediately so Windows only shows one console window.
-"""
+CJK path compatibility
+~~~~~~~~~~~~~~~~~~~~~~
+The project folder or the script path (sys.argv[0]) may contain Chinese,
+Japanese or Korean characters.  The elevation re-launch passes the script
+path to ctypes.windll.shell32.ShellExecuteW, which is the Wide (Unicode)
+Win32 API variant and therefore accepts full Unicode paths transparently.
+
+wevtutil output is decoded with encoding="utf-8" and errors="replace" so
+that any system messages written in CJK characters (e.g. on a Chinese
+Windows installation) are captured as Unicode and substituted with "?" for
+undecodable bytes rather than raising a UnicodeDecodeError.  The exported
+XML is then written with encoding="utf-8" via ET.write() / open(), both of
+which handle CJK content in event data (SSID names, computer names, etc.)
+correctly."""
 
 import ctypes
 import os

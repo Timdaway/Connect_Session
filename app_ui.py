@@ -68,6 +68,28 @@ Running the application
   The pipeline itself is unchanged; this file only wraps it with a GUI.
   The command-line entry point ExportWLANAutoConfig.py still works as
   before for headless / scripted use.
+
+CJK path compatibility
+~~~~~~~~~~~~~~~~~~~~~~
+  All file paths in the pipeline may safely contain Chinese, Japanese or
+  Korean characters:
+
+  • OUTPUT_DIR / OUTPUT_HTML / OUTPUT_EXCEL  – built from
+    os.path.expanduser("~") which returns the correct Unicode home path
+    even when the Windows username contains CJK characters.  os.makedirs,
+    openpyxl wb.save(), and open(..., encoding="utf-8") all call the
+    Windows Unicode API internally.
+
+  • os.startfile(OUTPUT_HTML)  – implemented via ShellExecuteW (Unicode
+    variant); opens the HTML report correctly regardless of CJK in the path.
+
+  • FileHandler(TOOL_LOG_FILE, encoding="utf-8")  – the log file itself is
+    at C:\\Temp\\ConnectSessionTool.log (ASCII), but CJK characters that
+    appear inside log messages (e.g. a CJK-named staging folder printed by
+    WRT_Dump) are written correctly because the handler uses UTF-8.
+
+  • tkinter Text widget  – renders Unicode natively; CJK characters in
+    log lines (SSID names, folder names, etc.) display without corruption.
 """
 
 import builtins
