@@ -542,7 +542,8 @@ class App(tk.Tk):
             print("[*] Step 7 – Starting WRT dump …")
 
             print("[*] Action 2 & 3 – Running CDE dump_collect and generate_report …")
-            _run_cde_commands()
+            if not _run_cde_commands():
+                print("[WARN] CDE dump did not complete – staging and upload will proceed with available files.")
 
             print("[*] Action 4 – Creating local staging folder at C:\\Temp …")
             local_folder = _create_local_folder()

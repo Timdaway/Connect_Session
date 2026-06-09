@@ -5,7 +5,10 @@ Step 7
 
 Action 1 : open Command Prompt with Administrator privileges to path : C:\Program Files\Intel\WRT2 and run this script
 Action 2 : run command : cde dump_collect
-Action 3 : wait for 10s and run command: cde generate_report
+           After dump_collect completes, poll C:\OSData\SystemData\Temp\WRT2G\Log for up to 30 s:
+           Add assertion : New WRT log folder created successfully  → continue to Action 3
+           Add assertion : WRT logs dump fail                       → skip Action 3, return failure
+Action 3 : (only runs if Action 2 log-folder check passes) wait for 10s and run command: cde generate_report
 Action 4 : create a new folder at C:\Temp , folder naming with DUT "Syetem Name" and system date and time 
            Add assertion : Create new folder at C:\Temp successfully
            Add assertion : Create new folder at C:\Temp fail
@@ -58,6 +61,7 @@ from config import LOG_PATH, OUTPUT_EXCEL, OUTPUT_HTML
 CDE_WORK_DIR = r"C:\Program Files\Intel\WRT2"
 LOCAL_TEMP   = r"C:\Temp"
 WRT_REPORTS  = r"C:\OSData\SystemData\Temp\WRT2G\Reports"
+WRT_LOG_DIR  = r"C:\OSData\SystemData\Temp\WRT2G\Log"
 SHARE_PATH   = r"\\ger.corp.intel.com\ec\proj\ha\ICG\WIFI\Timdaway_Upload"
 # Credential target used with Windows Credential Manager (cmdkey).
 # This is the hostname portion of SHARE_PATH and must match what cmdkey stores.
@@ -95,19 +99,109 @@ def _ensure_admin() -> None:
 # Action 2 & 3 – CDE commands
 # ---------------------------------------------------------------------------
 
-def _run_cde_commands() -> None:
+def _snapshot_wrt_log_folders() -> set:
+    """
+    Return the set of sub-folder names currently present in WRT_LOG_DIR.
+    Returns an empty set if the directory does not exist yet.
+    """
+    if not os.path.isdir(WRT_LOG_DIR):
+        return set()
+    return {
+        entry.name
+        for entry in os.scandir(WRT_LOG_DIR)
+        if entry.is_dir()
+    }
+
+
+def _wait_for_new_wrt_log_folder(before: set, poll_interval: float = 2.0, timeout: float = 30.0) -> str | None:
+    """
+    Poll WRT_LOG_DIR until a new sub-folder appears (compared to *before*),
+    or until *timeout* seconds have elapsed.
+
+    Returns the name of the new folder on success, or None on timeout.
+    Prints a live countdown line so the user sees progress in the log.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        current = _snapshot_wrt_log_folders()
+        new_folders = current - before
+        if new_folders:
+            # If more than one appeared (unlikely), pick the newest by mtime.
+            newest = max(
+                new_folders,
+                key=lambda n: os.path.getmtime(os.path.join(WRT_LOG_DIR, n)),
+            )
+            return newest
+        remaining = max(0.0, deadline - time.monotonic())
+        print(f"[*] Waiting for WRT log folder … ({remaining:.0f}s remaining)", end="\r")
+        time.sleep(poll_interval)
+    print()   # clear the \r line
+    return None
+
+
+def _run_cde_commands() -> bool:
     """
     Action 2 : run 'cde dump_collect'
-    Action 3 : wait 10 s then run 'cde generate_report'
+               After dump_collect finishes, poll C:\\OSData\\SystemData\\Temp\\WRT2G\\Log
+               for up to 30 s to confirm a new log folder was created.
+               [PASS] New WRT log folder detected  → proceed to Action 3
+               [FAIL] No new folder within 30 s    → print red 'WRT logs dump fail',
+                                                      skip Action 3, return False
+
+    Action 3 : (only runs after a successful Action 2 log-folder check)
+               wait 10 s then run 'cde generate_report'
+
+    Returns True on full success, False on timeout, non-zero exit, or missing log folder.
+    A timeout of 120 s is applied to dump_collect and 60 s to generate_report.
     """
-    print("[*] Action 2 – Running: cde dump_collect ...")
-    subprocess.run("cde dump_collect", shell=True, check=True, cwd=CDE_WORK_DIR)
+    try:
+        # ── Snapshot WRT log folder before dump ───────────────────────────
+        folders_before = _snapshot_wrt_log_folders()
+        print(f"[*] Action 2 – WRT log folder snapshot: {len(folders_before)} existing folder(s) in {WRT_LOG_DIR}")
 
-    print("[*] Action 3 – Waiting 10 s before generate_report ...")
-    time.sleep(10)
+        # ── Action 2: cde dump_collect ────────────────────────────────────
+        print("[*] Action 2 – Running: cde dump_collect ...")
+        subprocess.run(
+            "cde dump_collect", shell=True, check=True,
+            cwd=CDE_WORK_DIR, timeout=120,
+        )
 
-    print("[*] Action 3 – Running: cde generate_report ...")
-    subprocess.run("cde generate_report", shell=True, check=True, cwd=CDE_WORK_DIR)
+        # ── Verify a new WRT log folder was created ───────────────────────
+        print("[*] Action 2 – Checking for new WRT log folder in WRT_LOG_DIR ...")
+        new_folder = _wait_for_new_wrt_log_folder(folders_before, poll_interval=2.0, timeout=30.0)
+        if not new_folder:
+            print(
+                f"[FAIL] WRT logs dump fail\n"
+                f"       No new log folder detected in {WRT_LOG_DIR} within 30 s.\n"
+                f"       Skipping cde generate_report – pipeline will continue with available files."
+            )
+            return False
+
+        print(f"[PASS] New WRT log folder created successfully: {new_folder}")
+
+        # ── Action 3: cde generate_report ────────────────────────────────
+        print("[*] Action 3 – Waiting 10 s before generate_report ...")
+        time.sleep(10)
+
+        print("[*] Action 3 – Running: cde generate_report ...")
+        subprocess.run(
+            "cde generate_report", shell=True, check=True,
+            cwd=CDE_WORK_DIR, timeout=60,
+        )
+        return True
+
+    except subprocess.TimeoutExpired as exc:
+        print(
+            f"[WARN] CDE command timed out after {exc.timeout}s and was killed.\n"
+            f"       WRT dump may be incomplete – pipeline will continue with available files."
+        )
+        return False
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"[WARN] CDE command exited with error code {exc.returncode}.\n"
+            f"       WRT dump may be incomplete – pipeline will continue with available files."
+        )
+        return False
 
 
 # ---------------------------------------------------------------------------

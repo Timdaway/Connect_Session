@@ -12,13 +12,13 @@ WLAN-AutoConfig event overview
 8003  – Disconnected from network               (normal or unexpected disconnect)
 
 Failure / error events (can appear after 8000 instead of 8001):
-8002  – Connection Fail / cancelled before completion
-8004  – Association with the access point failed
-8015  – Connection attempt timed out (no peer response / auth timeout)
-8020  – Network rejected the connection or is out of range
-8021  – Peer-to-peer / Wi-Fi Direct group-owner negotiation failed
-8027  – Network not available (SSID not found, bad auth mode, driver error)
-11006 – Wireless security handshake stopped (802.1X / WPA / WPA2 failure)
+8002  – WLAN AutoConfig service failed to connect to a wireless network
+8004  – 802.1X authentication failed – failed to connect to a wireless network because of an 802.1X authentication failure
+8015  – Limited network connection – Trigger automatic recovery or reset of your wireless adapter to restore internet connection
+8020  – Authentication failure (802.1X security RADIUS server rejected your computer's login credentials)
+8021  – 802.1X authentication process was forcibly terminated by the server or the client during an active connection
+8027  – EAP method rejected/terminated (Unsupported or invalid EAP method)
+11006 – Wireless connection attempt failed due to a security or authentication error
 """
 
 # ---------------------------------------------------------------------------
@@ -35,11 +35,11 @@ FAILURE_EVENT_IDS: set[int] = {8002, 8004, 8015, 8020, 8021, 8027, 11006}
 #   • "Connection Failures" tab in the HTML report
 # ---------------------------------------------------------------------------
 FAILURE_EVENT_DESCRIPTIONS: dict[int, str] = {
-    8002:  "Connection Fail – WLAN AutoConfig service failed to connect to a wireless network",
-    8004:  "Association failed – could not associate with the wireless access point (AP rejected or timeout)",
-    8015:  "Connection attempt failed – no response from peer or authentication timed out",
-    8020:  "Wireless network connection was rejected or the network is out of range",
-    8021:  "Peer-to-peer / group-owner negotiation failed",
-    8027:  "Network not available – SSID not found, unsupported auth mode, or driver error",
-    11006: "Wireless security stopped – 802.1X / WPA / WPA2 authentication or key-exchange error",
+    8002:  "WLAN AutoConfig service failed to connect to a wireless network",
+    8004:  "802.1X authentication failed – failed to connect to a wireless network because of an 802.1X authentication failure",
+    8015:  "Limited network connection – Trigger automatic recovery or reset of your wireless adapter to restore internet connection",
+    8020:  "Authentication failure (802.1X security RADIUS server rejected your computer's login credentials)",
+    8021:  "802.1X authentication process was forcibly terminated by the server or the client during an active connection",
+    8027:  "EAP method rejected/terminated (Unsupported or invalid EAP method)",
+    11006: "Wireless connection attempt failed due to a security or authentication error",
 }

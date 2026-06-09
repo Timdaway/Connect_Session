@@ -8,7 +8,7 @@ The workbook contains five sheets:
   2. Session Detail     – One row per connect/disconnect cycle (colour-coded)
   3. SSID Summary       – Per-SSID connect/disconnect/stay statistics
   4. Connection Failures– Every failure event that followed an Event 8000
-  5. Charts             – Bar chart, pie chart, and timeline bar chart (openpyxl)
+  5. Charts             – Bar chart, doughnut chart, and timeline bar chart (openpyxl)
 
 All formatting uses openpyxl only (no COM / win32com dependency) so the output
 is portable to any machine with Python and openpyxl installed.
@@ -32,8 +32,6 @@ except ImportError:
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.chart import BarChart, PieChart, Reference
-    from openpyxl.chart.series import DataPoint
-    from openpyxl.utils import get_column_letter
 
 from event_definitions import FAILURE_EVENT_DESCRIPTIONS
 from helpers import fmt_td, header_style, BORDER
@@ -663,14 +661,16 @@ def write_excel(
             )
             pie_rows += 1
 
-    # ── Chart B: pie – SSID stay-time distribution (%) ───────────────────────
+    # ── Chart B: doughnut – SSID stay-time distribution (%) ─────────────────
     # Labels show percentage share of each SSID's total connected time.
     if pie_rows > 0:
         pie        = PieChart()
-        pie.title  = "Chart B \u2013 SSID Stay-Time Distribution (%)"
+        pie.title  = "Chart B – SSID Stay-Time Distribution (%)"
         pie.style  = 10
         pie.width  = 24
         pie.height = 14
+        pie.type   = "doughnut"   # renders as a doughnut chart
+        pie.holeSize = 50         # 50% hole; adjust 20–80 to taste
 
         pie_data = Reference(
             ws_chart, min_col=2,
