@@ -36,10 +36,14 @@ Action 7 : Connect to share folder path : \\ger.corp.intel.com\ec\proj\ha\ICG\WI
            Add assertion : connect to Timdaway_Upload share folder successfully
            Add assertion : connect to Timdaway_Upload share folder fail
            If Log-in fail, ask user to re-input correct credential and try to connect again until success or user choose to exit
+           If user chooses to exit the credential retry loop, WLANAutoConfig_Analysis.html
+           is auto-opened in the default browser immediately before the tool terminates.
 
 Action 8 : Copy Action 4 new created folder include Action 5~6 files to \\ger.corp.intel.com\ec\proj\ha\ICG\WIFI\Timdaway_Upload
            Add assertion : upload new Log folder to Timdaway_Upload successfully
            Add assertion : upload new Log folder to Timdaway_Upload fail
+           After upload (success or fail), auto-open WLANAutoConfig_Analysis.html
+           in the default browser immediately.
 
 CJK path compatibility
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -168,7 +172,7 @@ def _run_cde_commands() -> bool:
                wait 10 s then run 'cde generate_report'
 
     Returns True on full success, False on timeout, non-zero exit, or missing log folder.
-    A timeout of 120 s is applied to dump_collect and 60 s to generate_report.
+    A timeout of 30 s is applied to dump_collect and 30 s to generate_report.
     """
     # ── Guard: WRT tool must be installed ────────────────────────────────
     if not os.path.isdir(CDE_WORK_DIR):
@@ -188,7 +192,7 @@ def _run_cde_commands() -> bool:
         print("[*] Action 2 – Running: cde dump_collect ...")
         subprocess.run(
             "cde dump_collect", shell=True, check=True,
-            cwd=CDE_WORK_DIR, timeout=120,
+            cwd=CDE_WORK_DIR, timeout=30,
         )
 
         # ── Verify a new WRT log folder was created ───────────────────────
@@ -211,7 +215,7 @@ def _run_cde_commands() -> bool:
         print("[*] Action 3 – Running: cde generate_report ...")
         subprocess.run(
             "cde generate_report", shell=True, check=True,
-            cwd=CDE_WORK_DIR, timeout=60,
+            cwd=CDE_WORK_DIR, timeout=30,
         )
         return True
 
@@ -503,10 +507,28 @@ def main() -> None:
 
     # Action 7 – connect to Timdaway_Upload share (retry on failure)
     if not _connect_share():
+        # User chose to skip the upload – open the local HTML report immediately.
+        html_to_open = (
+            os.path.join(local_folder, os.path.basename(OUTPUT_HTML))
+            if os.path.isfile(os.path.join(local_folder, os.path.basename(OUTPUT_HTML)))
+            else OUTPUT_HTML
+        )
+        if os.path.isfile(html_to_open):
+            print(f"[*] Opening analysis report: {html_to_open}")
+            os.startfile(html_to_open)
+        else:
+            print(f"[WARN] HTML report not found, skipping auto-open: {html_to_open}")
         sys.exit(1)
 
     # Action 8 – copy local staging folder to share
     _upload_folder_to_share(local_folder)
+
+    # Auto-open the HTML report regardless of upload outcome.
+    if os.path.isfile(OUTPUT_HTML):
+        print(f"[*] Opening analysis report: {OUTPUT_HTML}")
+        os.startfile(OUTPUT_HTML)
+    else:
+        print(f"[WARN] HTML report not found, skipping auto-open: {OUTPUT_HTML}")
 
     print("\n[*] Step 7 complete – all uploads finished.")
 

@@ -47,6 +47,10 @@ Upload query (inside Step 7, after Actions 2–6)
                    then auto-open the HTML report (✔)
          [No]    – skip Actions 7–8, auto-open the HTML report (✔) immediately
 
+  If the user clicks [Yes] but exhausts all credential retries and chooses
+  to exit the connection loop, the upload is skipped and the HTML report
+  is auto-opened (✔) before the worker thread returns.
+
 Credential re-entry (WRT_Dump share login)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   builtins.input() is patched while the pipeline runs so that every
@@ -301,7 +305,7 @@ class App(tk.Tk):
 
         tk.Label(
             hdr,
-            text="Intel WiFi KPI Tool  |  v1.0  ",
+            text="Intel WiFi KPI Tool  |  V4.0  ",
             bg=_BG_HDR, fg="#C8E6FF",
             font=_FONT_SUB, anchor="e",
         ).pack(side="right", padx=14)
@@ -602,6 +606,11 @@ class App(tk.Tk):
             if not _connect_share():
                 self._set_step(6, "fail")
                 print("[WARN] Share connection failed. Upload skipped.")
+                if os.path.isfile(OUTPUT_HTML):
+                    print("[+] ✔ Opening HTML report …")
+                    os.startfile(OUTPUT_HTML)
+                else:
+                    print(f"[WARN] HTML report not found, skipping auto-open: {OUTPUT_HTML}")
                 return
 
             print("[*] Action 8 – Uploading staging folder to share …")
